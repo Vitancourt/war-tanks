@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>War Tanks</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='4' y='14' width='24' height='10' rx='2' fill='%235b6b2f'/><rect x='10' y='9' width='12' height='7' rx='2' fill='%23707f3c'/><rect x='20' y='11' width='11' height='2.5' fill='%233a3d40'/></svg>" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="vignette"></div>
+
+    <div id="hud" hidden>
+      <div class="hud-panel" id="hud-player">
+        <div class="label">Hull</div>
+        <div class="bar"><i id="hp-fill"></i></div>
+        <div class="modules">
+          <span class="chip" id="mod-tracks">Tracks</span>
+          <span class="chip" id="mod-turret">Turret</span>
+          <span class="chip" id="mod-engine">Engine</span>
+          <span class="chip" id="mod-ammo">Ammo</span>
+        </div>
+        <div id="repair" hidden>
+          <span class="label">Hold <kbd>R</kbd> while stopped to repair</span>
+          <span class="bar small repair"><i id="repair-fill"></i></span>
+        </div>
+        <div class="row">
+          <span class="label">Boost</span>
+          <span class="bar small"><i id="boost-fill"></i></span>
+        </div>
+        <div class="row">
+          <span class="label">MG heat</span>
+          <span class="bar small heat" id="heat-bar"><i id="heat-fill"></i></span>
+        </div>
+      </div>
+
+      <div id="hud-top">
+        <div id="level-name"></div>
+        <div id="objectives"></div>
+        <div id="score-line"><span id="score">0</span><span id="kills"></span></div>
+        <div id="stealth"><span id="stealth-label">Hidden</span><span class="bar small"><i id="detect-fill"></i></span></div>
+      </div>
+
+      <div class="hud-panel" id="hud-ammo">
+        <div class="slot" id="slot-torpedo">
+          <kbd>1</kbd><span class="label">Torpedo</span><b id="torpedoes">0</b>
+        </div>
+        <div class="slot" id="slot-mg">
+          <kbd>2</kbd><span class="label">Machine gun</span><b id="bullets">0</b>
+        </div>
+      </div>
+
+      <canvas id="minimap" width="420" height="420"></canvas>
+      <div id="effects"></div>
+
+      <div id="crosshair">
+        <svg viewBox="-50 -50 100 100">
+          <circle class="ring-bg" r="20" />
+          <circle id="reload-ring" class="ring" r="20" />
+          <path class="tick torpedo-ticks" d="M-30 0 H-12 M12 0 H30 M0 -30 V-12 M0 12 V30" />
+          <path class="tick mg-ticks" d="M-9 -9 L-4 -4 M9 -9 L4 -4 M-9 9 L-4 4 M9 9 L4 4" />
+          <circle class="dot" r="1.6" />
+        </svg>
+      </div>
+      <div id="reticle">
+        <svg viewBox="-200 -200 400 400">
+          <path d="M-190 0 H-24 M24 0 H190 M0 24 V170" />
+          <path class="marks" d="M-6 40 H6 M-10 70 H10 M-6 100 H6 M-10 130 H10" />
+          <text x="16" y="44">200</text><text x="16" y="74">400</text><text x="16" y="104">600</text>
+          <circle r="5" />
+        </svg>
+      </div>
+      <div id="gun-marker"></div>
+      <div id="hit-marker">✕</div>
+      <div id="shot-feed"></div>
+      <div id="damage-indicators"></div>
+      <div id="banner"><div id="banner-title"></div><div id="banner-sub"></div></div>
+      <div id="fps"></div>
+    </div>
+
+    <div id="menu"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
