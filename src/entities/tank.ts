@@ -13,6 +13,7 @@ import { approach, approachAngle, clamp, forwardX, forwardZ, lerp, lerpAngle } f
 import { makeTankMesh, type TankMesh } from '../world/meshes';
 import { TankModules } from '../systems/modules';
 import { stepKinematics, type DriveInput } from './kinematics';
+import type { Terrain } from '../world/terrain';
 
 export interface ShellSpawn {
   x: number;
@@ -34,6 +35,17 @@ export class Tank {
 
   x = 0;
   z = 0;
+  /** Ground height under the hull (0 on flat maps); set from the terrain by the game loop. */
+  y = 0;
+  prevY = 0;
+  /** Hull tilt from the terrain (rad): pitch is nose-up positive, roll is positive when the +x side is higher. */
+  pitch = 0;
+  roll = 0;
+  prevPitch = 0;
+  prevRoll = 0;
+  /** Speed multiplier from the slope under the hull (uphill < 1, downhill > 1). */
+  slopeMult = 1;
+  private grounded = false;
   yaw = 0;
   speed = 0;
   vx = 0;
@@ -85,6 +97,10 @@ export class Tank {
     this.x = this.prevX = x;
     this.z = this.prevZ = z;
     this.yaw = this.prevYaw = yaw;
+    this.y = this.prevY = 0;
+    this.pitch = this.roll = this.prevPitch = this.prevRoll = 0;
+    this.slopeMult = 1;
+    this.grounded = false;
     this.turretYaw = this.aimYaw = this.prevTurret = yaw;
     this.gunPitch = this.aimPitch = 0;
     this.speed = 0;
@@ -93,12 +109,20 @@ export class Tank {
   savePrev(): void {
     this.prevX = this.x;
     this.prevZ = this.z;
+    this.prevY = this.y;
+    this.prevPitch = this.pitch;
+    this.prevRoll = this.roll;
     this.prevYaw = this.yaw;
     this.prevTurret = this.turretYaw;
   }
 
   drive(input: DriveInput, dt: number): void {
-    const next = stepKinematics(this, input, this.stats, dt);
+    const m = this.slopeMult;
+    const driven =
+      m === 1
+        ? input
+        : { ...input, maxSpeed: (input.maxSpeed ?? this.stats.maxSpeed) * m, accelMult: (input.accelMult ?? 1) * m };
+    const next = stepKinematics(this, driven, this.stats, dt);
     this.turnRate = dt > 0 ? Math.abs(next.yaw - this.yaw) / dt : 0;
     this.odometer += Math.abs(next.speed * dt);
     this.travel += next.speed * dt + Math.abs(next.yaw - this.yaw) * 1.5;
@@ -136,7 +160,7 @@ export class Tank {
     const L = this.mesh.barrelLength;
     return {
       x: this.x + dx * L,
-      y: this.mesh.gunHeight + dy * L,
+      y: this.muzzleY() + dy * L,
       z: this.z + dz * L,
       vx: dx * SHELL_SPEED,
       vy: dy * SHELL_SPEED,
@@ -158,12 +182,52 @@ export class Tank {
     const L = this.mesh.barrelLength * 0.45;
     return {
       x: this.x + forwardX(this.turretYaw) * L + rx,
-      y: this.mesh.gunHeight + dy * L,
+      y: this.muzzleY() + dy * L,
       z: this.z + forwardZ(this.turretYaw) * L + rz,
       vx: dx * speed,
       vy: dy * speed,
       vz: dz * speed,
     };
+  }
+
+  /**
+   * Rests the hull on the terrain: height and tilt from four track contact points, smoothed so crests do not
+   * pop, plus the slope speed multiplier. The first call snaps instantly (spawn).
+   */
+  groundUpdate(terrain: Terrain, dt: number): void {
+    const f = this.radius * 0.9;
+    const s = this.radius * 0.6;
+    const fx = forwardX(this.yaw);
+    const fz = forwardZ(this.yaw);
+    // Local +x axis in world space (the hull's right-hand side, since forward is local -z).
+    const lx = Math.cos(this.yaw);
+    const lz = -Math.sin(this.yaw);
+    const front = terrain.groundY(this.x + fx * f, this.z + fz * f);
+    const rear = terrain.groundY(this.x - fx * f, this.z - fz * f);
+    const plusX = terrain.groundY(this.x + lx * s, this.z + lz * s);
+    const minusX = terrain.groundY(this.x - lx * s, this.z - lz * s);
+    const targetY = (front + rear + plusX + minusX) / 4;
+    const targetPitch = Math.atan2(front - rear, 2 * f);
+    const targetRoll = Math.atan2(plusX - minusX, 2 * s);
+    if (!this.grounded) {
+      this.grounded = true;
+      this.y = this.prevY = targetY;
+      this.pitch = this.prevPitch = targetPitch;
+      this.roll = this.prevRoll = targetRoll;
+    } else {
+      const k = 1 - Math.exp(-10 * dt);
+      this.y += (targetY - this.y) * Math.min(1, k * 1.6);
+      this.pitch += (targetPitch - this.pitch) * k;
+      this.roll += (targetRoll - this.roll) * k;
+    }
+    // Slope along the direction of travel: uphill saps speed, downhill helps a little.
+    const slope = (front - rear) / (2 * f);
+    this.slopeMult = slope > 0 ? 1 - Math.min(slope / 0.6, 1) * 0.55 : 1 + Math.min(-slope / 0.6, 1) * 0.15;
+  }
+
+  /** World-space height of the gun pivot: ground under the hull plus the mesh's gun height. */
+  muzzleY(): number {
+    return this.y + this.mesh.gunHeight;
   }
 
   get canFire(): boolean {
@@ -173,11 +237,14 @@ export class Tank {
   /** Interpolated transform for rendering. */
   sync(alpha: number): void {
     const root = this.mesh.root;
-    root.position.set(lerp(this.prevX, this.x, alpha), 0, lerp(this.prevZ, this.z, alpha));
+    root.position.set(lerp(this.prevX, this.x, alpha), lerp(this.prevY, this.y, alpha), lerp(this.prevZ, this.z, alpha));
     const yaw = lerpAngle(this.prevYaw, this.yaw, alpha);
     root.rotation.y = yaw;
     // Slight suspension pitch under acceleration.
-    root.rotation.x = clamp(this.speed * 0.004, -0.04, 0.04);
+    // Hull tilt follows the ground; rotation order YXZ applies yaw first, then pitch, then roll.
+    root.rotation.order = 'YXZ';
+    root.rotation.x = clamp(this.speed * 0.004, -0.04, 0.04) + lerp(this.prevPitch, this.pitch, alpha);
+    root.rotation.z = lerp(this.prevRoll, this.roll, alpha);
     this.mesh.turret.rotation.y = lerpAngle(this.prevTurret, this.turretYaw, alpha) - yaw;
     this.mesh.gun.rotation.x = this.gunPitch;
     this.mesh.trackTex.offset.x = -this.travel * 0.3;
@@ -186,7 +253,7 @@ export class Tank {
   }
 
   interpolatedPosition(alpha: number, out: THREE.Vector3): THREE.Vector3 {
-    return out.set(lerp(this.prevX, this.x, alpha), 0, lerp(this.prevZ, this.z, alpha));
+    return out.set(lerp(this.prevX, this.x, alpha), lerp(this.prevY, this.y, alpha), lerp(this.prevZ, this.z, alpha));
   }
 
   interpolatedTurret(alpha: number): number {

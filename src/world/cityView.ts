@@ -14,6 +14,8 @@ import {
 import type { Prop, World } from './world';
 import type { ObjectiveKind } from '../config';
 import type { CityAssets, ModelAsset } from './assets';
+import { HeightTerrain } from './terrain';
+import { TerrainView } from './terrainView';
 
 const PALETTES: Record<
   District,
@@ -398,8 +400,10 @@ class ModelLayer {
 }
 
 /** Buildings and cars swap to detailed models within these distances of the camera. */
-const BUILDING_LOD = 34;
-const CAR_LOD = 26;
+const BUILDING_LOD = 110;
+const CAR_LOD = 80;
+/** A prop already drawn detailed stays so until it is this much farther, so it never flickers at the edge. */
+const LOD_HYSTERESIS = 1.25;
 
 interface FallingTree {
   prop: Prop;
@@ -437,6 +441,8 @@ export class CityView {
   private steel: Instances;
   private falling: FallingTree[] = [];
   private waterNormals: THREE.Texture | null = null;
+  /** Present on heightmap maps, replacing the painted ground and perimeter wall. */
+  private terrainView: TerrainView | null = null;
   private roofColor = new Map<number, THREE.Color>();
   private gableTiles = new Set<number>();
   private carColor = new Map<number, THREE.Color>();
@@ -455,7 +461,10 @@ export class CityView {
     const count = (k: Prop['kind']): number => props.filter((p) => p.kind === k).length;
     const nBuildings = count('building');
 
-    this.group.add(this.makeGround(pal));
+    if (world.terrain instanceof HeightTerrain) {
+      this.terrainView = new TerrainView(world.terrain);
+      this.group.add(this.terrainView.group);
+    } else this.group.add(this.makeGround(pal));
 
     const facades = pal.styles.map((style, i) =>
       makeFacadeMaterial(style, world.level.def.seed + i * 13, windowGlow),
@@ -469,7 +478,7 @@ export class CityView {
       this.buildings.push(inst);
       this.group.add(inst.mesh);
     }
-    this.group.add(this.makePerimeter(rng, pal.buildings, facades[2]));
+    if (!this.terrainView) this.group.add(this.makePerimeter(rng, pal.buildings, facades[2]));
 
     const roofMat = new THREE.MeshLambertMaterial({ flatShading: true });
     this.parapets = this.addInst(unitBox(), roofMat, nBuildings);
@@ -705,8 +714,10 @@ export class CityView {
     for (const p of this.world.props) {
       if (!p || (p.kind !== 'building' && p.kind !== 'car')) continue;
       const set = p.kind === 'building' ? this.nearBuildings : this.nearCars;
-      const near = Math.hypot(p.x - cx, p.z - cz) < (p.kind === 'building' ? BUILDING_LOD : CAR_LOD);
-      if (near === set.has(p.tile)) continue;
+      const lod = p.kind === 'building' ? BUILDING_LOD : CAR_LOD;
+      const was = set.has(p.tile);
+      const near = Math.hypot(p.x - cx, p.z - cz) < (was ? lod * LOD_HYSTERESIS : lod);
+      if (near === was) continue;
       if (near) set.add(p.tile);
       else set.delete(p.tile);
       this.refresh(p);
@@ -1127,6 +1138,7 @@ export class CityView {
     this.treeModels?.rebuild();
     this.buildingModels?.rebuild((t) => this.nearBuildings.has(t));
     this.carModels?.rebuild((t) => this.nearCars.has(t));
+    this.terrainView?.update(dt);
     if (this.waterNormals) {
       this.waterNormals.offset.x += dt * 0.012;
       this.waterNormals.offset.y += dt * 0.007;

@@ -127,6 +127,8 @@ export interface TankPose {
   z: number;
   yaw: number;
   turretYaw: number;
+  /** Ground height under the hull; hit boxes are built relative to it. Defaults to 0. */
+  y?: number;
 }
 
 export type Vec3 = [number, number, number];
@@ -207,7 +209,8 @@ export function intersectTank(
   // Hull-local segment.
   const [ax, az] = toLocal(p0[0] - pose.x, p0[2] - pose.z, pose.yaw);
   const [bx, bz] = toLocal(p1[0] - pose.x, p1[2] - pose.z, pose.yaw);
-  const o: Vec3 = [ax, p0[1], az];
+  const gy = pose.y ?? 0;
+  const o: Vec3 = [ax, p0[1] - gy, az];
   const d: Vec3 = [bx - ax, p1[1] - p0[1], bz - az];
   const len = Math.hypot(d[0], d[1], d[2]) || 1;
   const dir: Vec3 = [d[0] / len, d[1] / len, d[2] / len];
@@ -222,7 +225,7 @@ export function intersectTank(
   const rel = pose.turretYaw - pose.yaw;
   const [tax, taz] = toLocal(ax, az, rel);
   const [tbx, tbz] = toLocal(bx, bz, rel);
-  const to: Vec3 = [tax, p0[1], taz];
+  const to: Vec3 = [tax, p0[1] - gy, taz];
   const td: Vec3 = [tbx - tax, p1[1] - p0[1], tbz - taz];
   const t = dims.turret;
   const turretBox: Box = { min: [-t.halfW, t.y0, -t.halfL], max: [t.halfW, t.y1, t.halfL] };

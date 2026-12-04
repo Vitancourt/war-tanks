@@ -26,6 +26,7 @@ import {
   SHELL_SPEED,
   STEALTH,
   SUPPLY,
+  TILE,
   TORPEDO,
   type ModuleName,
   type ObjectiveKind,
@@ -68,6 +69,7 @@ import { Minimap, type MapBlip } from './ui/minimap';
 import { CityView } from './world/cityView';
 import type { CityAssets } from './world/assets';
 import { OBJECTIVE_TILES, parseLevel, type LevelDef, type TileSpec } from './world/level';
+import { generateTerrain } from './world/terraingen';
 import { createLighting, type Lighting } from './world/lighting';
 import { makeExtractionMesh, makePickupMesh, makeSupplyMesh } from './world/meshes';
 import { World, type Prop } from './world/world';
@@ -242,7 +244,14 @@ export class Game {
     this.def = def;
     const level = parseLevel(def);
     this.rng = new Rng(def.seed);
-    this.world = new World(level, new Rng(def.seed));
+    // Heightmap maps carry terrain generation params; legacy maps stay flat.
+    this.world = new World(
+      level,
+      new Rng(def.seed),
+      def.terrain
+        ? generateTerrain({ cols: level.cols, rows: level.rows, tile: TILE, seed: def.terrain.seed }).terrain
+        : undefined,
+    );
     this.lighting = createLighting(this.scene, def.timeOfDay, deps.shadows, deps.shadowSize, deps.renderer);
     this.city = new CityView(
       this.world,
@@ -282,7 +291,7 @@ export class Game {
 
     const spawn = this.center(level.playerSpawn);
     this.player = new Tank(true);
-    this.player.place(spawn.x, spawn.z, 0);
+    this.player.place(spawn.x, spawn.z, def.terrain ? -Math.PI / 2 : 0); // sandbox faces east, toward the bridge
     if (!demo) this.scene.add(this.player.mesh.root);
     if (this.lighting.preset.headlights) {
       const light = new THREE.SpotLight(0xfff0c8, 60, 45, 0.55, 0.5, 1.2);
@@ -633,7 +642,7 @@ export class Game {
       p.aimYaw = yawTo(ax, az);
       const dist = Math.max(1, Math.hypot(ax, az) - p.mesh.barrelLength);
       p.aimPitch = clamp(
-        ballisticPitch(dist, this.aimPoint.y - p.mesh.gunHeight),
+        ballisticPitch(dist, this.aimPoint.y - p.muzzleY()),
         GUNNERY.minElevation,
         GUNNERY.maxElevation,
       );
@@ -689,6 +698,7 @@ export class Game {
     for (const t of tanks) {
       this.rammed.length = 0;
       this.world.resolveTank(t, t.radius, this.rammed);
+      t.groundUpdate(this.world.terrain, dt);
       for (const prop of this.rammed) this.ram(t, prop);
       t.commitVelocity(dt);
       // Tread marks every ~0.7 m.
@@ -1001,10 +1011,10 @@ export class Game {
         this.deps.sound.whizz(s);
       }
     }
-    if (s.y <= 0) {
+    if (this.world.terrain.surfaceHit(s.x, s.y, s.z)) {
       const tile = this.world.tileAt(s.x, s.z);
-      const water = tile >= 0 && this.world.props[tile]?.kind === 'water';
-      this.impactFx(s.x, 0.1, s.z, water ? 'water' : 'ground', s);
+      const water = (tile >= 0 && this.world.props[tile]?.kind === 'water') || this.world.terrain.isWater(s.x, s.z);
+      this.impactFx(s.x, this.world.groundY(s.x, s.z) + 0.1, s.z, water ? 'water' : 'ground', s);
       return true;
     }
     // Segment vs the armor boxes of every nearby tank; the earliest entry wins.
@@ -1578,7 +1588,7 @@ export class Game {
     }
     this.shells.render();
     const pos = this.player.interpolatedPosition(alpha, tmpV);
-    this.rig.update(pos, this.aimYaw, this.aimPitch, this.player.mesh.gunHeight, this.zooming, dt);
+    this.rig.update(pos, this.aimYaw, this.aimPitch, pos.y + this.player.mesh.gunHeight, this.zooming, dt);
     this.updateAimPoint();
     this.lodTimer -= dt;
     if (this.lodTimer <= 0) {
@@ -1689,7 +1699,7 @@ export class Game {
       const x = o.x + d.x * r;
       const y = o.y + d.y * r;
       const z = o.z + d.z * r;
-      if (y <= 0 || this.world.shellHit(x, y, z)) {
+      if (this.world.terrain.surfaceHit(x, y, z) || this.world.shellHit(x, y, z)) {
         dist = r;
         tank = null;
         break;
@@ -1704,7 +1714,7 @@ export class Game {
     if (tank && tankHit) {
       // Re-test from the gun's position: armor angle depends on where the shell comes from.
       const p = this.player;
-      const m: [number, number, number] = [p.x, p.mesh.gunHeight, p.z];
+      const m: [number, number, number] = [p.x, p.muzzleY(), p.z];
       const ap = this.aimPoint;
       const len = Math.hypot(ap.x - m[0], ap.y - m[1], ap.z - m[2]) || 1;
       const far: [number, number, number] = [
@@ -1734,7 +1744,7 @@ export class Game {
     const cp = Math.cos(p.gunPitch);
     let x = p.x + forwardX(p.turretYaw) * p.mesh.barrelLength;
     let z = p.z + forwardZ(p.turretYaw) * p.mesh.barrelLength;
-    let y = p.mesh.gunHeight;
+    let y = p.muzzleY();
     const vx = forwardX(p.turretYaw) * cp * SHELL_SPEED;
     const vz = forwardZ(p.turretYaw) * cp * SHELL_SPEED;
     let vy = Math.sin(p.gunPitch) * SHELL_SPEED;
@@ -1745,7 +1755,7 @@ export class Game {
       vy -= SHELL_GRAVITY * h;
       y += vy * h;
       if (
-        y <= 0 ||
+        this.world.terrain.surfaceHit(x, y, z) ||
         this.world.shellHit(x, y, z) ||
         this.enemies.some((c) => (c.tank.x - x) ** 2 + (c.tank.z - z) ** 2 < 4)
       )

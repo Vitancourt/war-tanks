@@ -66,11 +66,9 @@ export class CameraRig {
     // Pull in instantly, ease back out.
     this.arm = arm < this.arm ? arm : lerp(this.arm, arm, damp(4, dt));
     const t = this.arm / wantDist;
-    const desired = new THREE.Vector3(
-      lerp(pos.x, bx, t),
-      Math.max(0.8, lerp(pivotY, by, t)),
-      lerp(pos.z, bz, t),
-    );
+    const cx = lerp(pos.x, bx, t);
+    const cz = lerp(pos.z, bz, t);
+    const desired = new THREE.Vector3(cx, Math.max(this.world.groundY(cx, cz) + 0.8, lerp(pivotY, by, t)), cz);
     if (!this.initialised) {
       this.tpPos.copy(desired);
       this.initialised = true;

@@ -33,6 +33,10 @@ export interface LevelDef {
   difficulty: number;
   seed: number;
   ammo?: { torpedoes: number; bullets: number };
+  /** Heightmap generation params; absent on legacy flat maps. Filled in by the terrain generator (M1). */
+  terrain?: { seed: number };
+  /** Structured war-front data (bridge rect, squad routes, fires, craters); absent on legacy maps. */
+  meta?: Record<string, unknown>;
 }
 
 export interface TileSpec {

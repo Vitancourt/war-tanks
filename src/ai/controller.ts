@@ -269,7 +269,7 @@ export class EnemyController {
     const t = this.tank;
     const d = Math.hypot(x - t.x, z - t.z);
     t.aimYaw = wrapAngle(yawTo(x - t.x, z - t.z) + this.aimErrYaw);
-    t.aimPitch = ballisticPitch(d, y - t.mesh.gunHeight) + this.aimErrPitch;
+    t.aimPitch = ballisticPitch(d, y - t.muzzleY()) + this.aimErrPitch;
   }
 
   private enter(state: AiState): void {

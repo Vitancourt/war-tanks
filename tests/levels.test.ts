@@ -28,8 +28,13 @@ describe('level parsing', () => {
 
   it.each(LEVELS.map((l, i) => [i + 1, l] as const))('mission %i is valid and completable', (_n, def) => {
     const level = parseLevel(def);
-    expect(level.cols).toBe(MAP_SIZE);
-    expect(level.rows).toBe(MAP_SIZE);
+    // Legacy missions are square 32x32; new war-front maps may be larger and non-square.
+    expect(level.cols).toBe(def.map[0].length);
+    expect(level.rows).toBe(def.map.length);
+    if (!def.terrain) {
+      expect(level.cols).toBe(MAP_SIZE);
+      expect(level.rows).toBe(MAP_SIZE);
+    }
     expect(def.briefing.length).toBeGreaterThan(10);
     const world = new World(level, new Rng(def.seed));
     const start = world.tileOf(level.playerSpawn);

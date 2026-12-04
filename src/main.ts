@@ -22,6 +22,7 @@ import {
 import { Sound } from './audio/sound';
 import { Game, newSession, type GameResult, type Session } from './game';
 import { LEVELS } from './levels';
+import { terrainTestLevel } from './levels/terrainTest';
 import { ScoreKeeper } from './systems/scoring';
 import { Hud } from './ui/hud';
 import { Menus } from './ui/menus';
@@ -143,7 +144,7 @@ class App {
     const q = PERF[this.settings.quality];
     const game = new Game(
       index,
-      LEVELS[index],
+      new URLSearchParams(location.search).has('terrain') ? terrainTestLevel() : LEVELS[index],
       session,
       {
         camera: this.camera,

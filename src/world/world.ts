@@ -2,6 +2,7 @@ import { CAR_EXPLOSION, PROP_HITS, TILE } from '../config';
 import type { Rng } from '../core/rng';
 import { circleVsAabb, pointInAabb, type Aabb } from '../systems/collision';
 import { OBJECTIVE_TILES, type ParsedLevel, type PropKind } from './level';
+import { flatTerrain, type Terrain } from './terrain';
 
 export type PropState = 'intact' | 'damaged' | 'destroyed';
 
@@ -48,16 +49,25 @@ export class World {
   readonly props: (Prop | null)[];
   /** Incremented whenever navigation costs change so AI can replan. */
   navVersion = 0;
+  /** Per-tile extra cost from the terrain (slope penalty, Infinity for water and cliffs). */
+  private readonly terrainCost: Float32Array;
+  /** Ground description. Legacy maps use flat terrain so callers never branch on its presence. */
+  readonly terrain: Terrain;
 
   constructor(
     readonly level: ParsedLevel,
     rng: Rng,
+    terrain: Terrain = flatTerrain(),
   ) {
+    this.terrain = terrain;
     this.cols = level.cols;
     this.rows = level.rows;
     this.width = this.cols * TILE;
     this.depth = this.rows * TILE;
     this.props = new Array(this.cols * this.rows).fill(null);
+    this.terrainCost = new Float32Array(this.cols * this.rows);
+    for (let r = 0; r < this.rows; r++)
+      for (let c = 0; c < this.cols; c++) this.terrainCost[r * this.cols + c] = terrain.tileCost(c, r);
     const tall = level.def.district === 'downtown' ? 0.45 : level.def.district === 'suburb' ? 0.05 : 0.15;
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
@@ -67,6 +77,11 @@ export class World {
         if (p) this.props[tile] = p;
       }
     }
+  }
+
+  /** Height of the surface tanks, props and effects rest on at (x, z). Single entry point for ground Y. */
+  groundY(x: number, z: number): number {
+    return this.terrain.groundY(x, z);
   }
 
   private makeProp(ch: string, tile: number, rng: Rng, tallChance: number): Prop | null {
@@ -265,6 +280,12 @@ export class World {
 
   /** Pathfinding cost of entering `tile` for a tank with the given breach cost. */
   navCost(tile: number, breachCost: number): number {
+    const tc = this.terrainCost[tile];
+    if (tc === Infinity) return Infinity;
+    return tc + this.propNavCost(tile, breachCost);
+  }
+
+  private propNavCost(tile: number, breachCost: number): number {
     const p = this.props[tile];
     if (!p) return 1;
     if (p.kind === 'tree' || p.kind === 'car') return p.state === 'intact' ? 1.5 : 1;
@@ -318,6 +339,8 @@ export class World {
     if (pos.x < -hw || pos.x > hw || pos.z < -hd || pos.z > hd) hit = true;
     pos.x = Math.max(-hw, Math.min(hw, pos.x));
     pos.z = Math.max(-hd, Math.min(hd, pos.z));
+    // Rivers, cliffs and the rim are solid too: slide along them instead of entering.
+    if (this.terrain.pushOut(pos, radius)) hit = true;
     return hit;
   }
 
@@ -345,6 +368,14 @@ export class World {
     const dx = bx - ax;
     const dz = bz - az;
     const dist = Math.hypot(dx, dz);
+    // Hills block sight: the line between two eye points must clear the terrain between them.
+    const eyeA = this.terrain.groundY(ax, az) + 2.2;
+    const eyeB = this.terrain.groundY(bx, bz) + 2.2;
+    const tsteps = Math.ceil(dist / 2.5);
+    for (let i = 1; i < tsteps; i++) {
+      const t = i / tsteps;
+      if (this.terrain.heightAt(ax + dx * t, az + dz * t) > eyeA + (eyeB - eyeA) * t) return false;
+    }
     const steps = Math.ceil(dist / 1.0);
     const startTile = this.tileAt(ax, az);
     for (let i = 1; i < steps; i++) {
@@ -380,6 +411,7 @@ export class World {
       // The perimeter wall bounds the camera as well.
       if (y < 4.2 && (Math.abs(x) > this.width / 2 - 0.6 || Math.abs(z) > this.depth / 2 - 0.6))
         return Math.max(0, (i - 1) / steps);
+      if (y < this.terrain.groundY(x, z) + 0.4) return Math.max(0, (i - 1) / steps);
       const tile = this.tileAt(x, z);
       if (tile < 0) continue;
       const p = this.props[tile];
